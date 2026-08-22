@@ -69,6 +69,21 @@ For a shorter sample run:
 python benchmarks.py --sizes 1000,10000 --versions 5 --changes 10
 ```
 
+## Run the final research comparison
+
+The final reproducible harness compares Snapshot, Log-only, the forced-Merkle
+ablation, Chronos-H, and a real Dolt CLI adapter. It records raw trial CSV,
+summary statistics, a run manifest, storage, memory method, work examined, and
+correctness against a shared deterministic oracle.
+
+```powershell
+python -m experiments.final_benchmark --profile smoke --warmups 1 --trials 3
+```
+
+See [the experiment protocol](experiments/README.md) before interpreting or
+publishing results. Generated benchmark directories and raw CSV files are not
+committed.
+
 ## Try it interactively
 
 ```python
