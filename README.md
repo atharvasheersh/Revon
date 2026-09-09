@@ -6,6 +6,8 @@ batch commits copy and re-hash only the affected paths; unchanged subtrees are
 shared by their existing hashes. Revon-H adaptively chooses operation-log or
 hash-pruned Merkle differencing for version comparisons.
 
+Revon is licensed under the [Apache License 2.0](LICENSE).
+
 ## Run the demo
 
 Requires Python 3.10 or newer and no third-party packages.

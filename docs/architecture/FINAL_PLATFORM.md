@@ -1,9 +1,9 @@
 # Final Revon platform architecture
 
-Date: 2026-08-23
+Date: 2026-09-09
 
 Revon is a content-addressed, versioned data store for structured state. The
-final platform keeps the fixed-depth Merkle search trie and adds a durable
+final platform keeps the fixed-depth Merkle hash trie and adds a durable
 SQLite object store, operation changesets, adaptive Revon-H diff selection, a
 dependency-free local HTTP API, and a final React/Vinext frontend.
 
