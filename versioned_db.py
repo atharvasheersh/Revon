@@ -8,12 +8,63 @@ small integer versions remain available as convenient display identifiers.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
 import time
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Optional
+
+
+def _owned_json(value: Any, active: Optional[set[int]] = None) -> Any:
+    """Validate the JSON domain and detach containers, sharing only scalars."""
+    kind = type(value)
+    if value is None or kind in (str, bool, int):
+        return value
+    if kind is float:
+        if not math.isfinite(value):
+            raise TypeError("JSON numbers must be finite")
+        return value
+    if kind not in (list, dict):
+        raise TypeError("values must be JSON scalars, lists, or string-keyed dicts")
+    active = set() if active is None else active
+    identity = id(value)
+    if identity in active:
+        raise TypeError("cyclic containers are not JSON values")
+    active.add(identity)
+    try:
+        if kind is list:
+            return [_owned_json(item, active) for item in value]
+        if any(type(key) is not str for key in value):
+            raise TypeError("JSON object keys must be strings")
+        return {key: _owned_json(item, active) for key, item in value.items()}
+    finally:
+        active.remove(identity)
+
+
+def _detached(value: Any) -> Any:
+    """Copy owned containers on export; immutable scalar payloads are shared."""
+    return copy.deepcopy(value) if type(value) in (list, dict) else value
+
+
+class _DetachedView(Mapping):
+    """Read-only diagnostic view; exported objects cannot mutate stored history."""
+
+    def __init__(self, store: dict) -> None:
+        self.__store = store
+
+    def __getitem__(self, key: str) -> Any:
+        return copy.deepcopy(self.__store[key])
+
+    def __iter__(self):
+        return iter(self.__store)
+
+    def __len__(self) -> int:
+        return len(self.__store)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self.__store
 
 
 @dataclass(frozen=True)
@@ -66,9 +117,9 @@ class ChangeOperation:
         return {
             "key": self.key,
             "old_exists": self.old_exists,
-            "old": self.old_value,
+            "old": _detached(self.old_value),
             "new_exists": self.new_exists,
-            "new": self.new_value,
+            "new": _detached(self.new_value),
         }
 
 
@@ -162,11 +213,13 @@ class VersionedDatabase:
         self.hybrid_log_threshold = hybrid_log_threshold
         self._bits_per_level = int(math.log2(branching_factor))
 
-        self.node_store: dict[str, dict[str, Any]] = {}
+        self._nodes: dict[str, dict[str, Any]] = {}
         self.versions: dict[int, str] = {}
         self.commits: dict[int, Commit] = {}
         self.commit_store: dict[str, dict[str, Any]] = {}
-        self.changeset_store: dict[str, tuple[ChangeOperation, ...]] = {}
+        self._changesets: dict[str, tuple[ChangeOperation, ...]] = {}
+        self.node_store = _DetachedView(self._nodes)
+        self.changeset_store = _DetachedView(self._changesets)
         self.version_commits: dict[int, str] = {}
         self.head: Optional[int] = None
         self.head_hash: Optional[str] = None
@@ -191,6 +244,17 @@ class VersionedDatabase:
                 "keys must be strings and values must be JSON-serializable"
             ) from exc
         return text.encode("utf-8")
+
+    @classmethod
+    def _values_equal(cls, left: Any, right: Any) -> bool:
+        """Equality is equality of canonical v1 JSON bytes, including number types."""
+        if type(left) is not type(right):
+            return False
+        if left is None or type(left) in (str, bool, int):
+            return left == right
+        # JSON distinguishes 1 / 1.0 and -0.0 / 0.0; container Python equality
+        # would also hide nested boolean/numeric transitions.
+        return cls._canonical_bytes(left) == cls._canonical_bytes(right)
 
     @classmethod
     def _content_hash(cls, kind: str, value: Any) -> str:
@@ -230,7 +294,7 @@ class VersionedDatabase:
         ordered_changes = tuple(sorted(changes, key=lambda change: change.key))
         change_records = [change.as_record() for change in ordered_changes]
         changeset_hash = self._content_hash("changeset", change_records)
-        self.changeset_store.setdefault(changeset_hash, ordered_changes)
+        self._changesets.setdefault(changeset_hash, ordered_changes)
 
         timestamp_ns = time.time_ns()
         commit_payload = {
@@ -274,7 +338,7 @@ class VersionedDatabase:
         for key in sorted(set(old) | set(new)):
             old_exists = key in old
             new_exists = key in new
-            if old_exists and new_exists and old[key] == new[key]:
+            if old_exists and new_exists and self._values_equal(old[key], new[key]):
                 continue
             changes.append(
                 ChangeOperation(
@@ -291,11 +355,12 @@ class VersionedDatabase:
         """Build a complete state; use ``apply_changes`` for later updates."""
         if any(not isinstance(key, str) for key in state):
             raise TypeError("all keys must be strings")
-        self._canonical_bytes(dict(state))
+        state = _owned_json(dict(state))
+        self._canonical_bytes(state)
 
         previous = self.materialize(self.versions[self.head]) if self.head else {}
         changes = self._changes_between_states(previous, state)
-        existing_before_commit = set(self.node_store)
+        existing_before_commit = set(self._nodes)
         created_this_commit: set[str] = set()
         new_nodes = 0
         reused_nodes = 0
@@ -308,7 +373,7 @@ class VersionedDatabase:
             if node_hash in existing_before_commit or node_hash in created_this_commit:
                 reused_nodes += 1
             else:
-                self.node_store[node_hash] = node
+                self._nodes[node_hash] = node
                 created_this_commit.add(node_hash)
                 new_nodes += 1
                 bytes_written += len(encoded)
@@ -345,20 +410,24 @@ class VersionedDatabase:
         return root_hash
 
     def get(self, root_hash: str, key: str) -> Any:
-        """Read one key from one immutable root without materializing it."""
+        """Read a detached JSON value from one immutable root."""
+        return _detached(self._get_owned(root_hash, key))
+
+    def _get_owned(self, root_hash: str, key: str) -> Any:
+        """Internal lookup; callers must not mutate the returned owned value."""
         if not isinstance(key, str):
             raise TypeError("all keys must be strings")
         self._require_root(root_hash)
         current: Optional[str] = root_hash
         path = self._route(key)
         for level in range(self.tree_depth):
-            node = self.node_store[current] if current is not None else None
+            node = self._nodes[current] if current is not None else None
             if node is None or node["type"] != "internal":
                 raise KeyError(key)
             current = node["children"].get(str(path[level]))
             if current is None:
                 raise KeyError(key)
-        leaf = self.node_store[current]
+        leaf = self._nodes[current]
         for entry_key, entry_value in leaf["entries"]:
             if entry_key == key:
                 return entry_value
@@ -378,7 +447,7 @@ class VersionedDatabase:
             raise ValueError(
                 "writes must target HEAD; branch creation is not implemented"
             )
-        put_values = dict(puts or {})
+        put_values = _owned_json(dict(puts or {}))
         delete_keys = set(deletes or ())
         if any(not isinstance(key, str) for key in put_values) or any(
             not isinstance(key, str) for key in delete_keys
@@ -393,12 +462,12 @@ class VersionedDatabase:
         effective_puts: dict[str, Any] = {}
         for key in sorted(put_values):
             try:
-                old_value = self.get(root_hash, key)
+                old_value = self._get_owned(root_hash, key)
                 old_exists = True
             except KeyError:
                 old_value = None
                 old_exists = False
-            if old_exists and old_value == put_values[key]:
+            if old_exists and self._values_equal(old_value, put_values[key]):
                 continue
             effective_puts[key] = put_values[key]
             operations.append(
@@ -407,7 +476,7 @@ class VersionedDatabase:
 
         for key in sorted(delete_keys):
             try:
-                old_value = self.get(root_hash, key)
+                old_value = self._get_owned(root_hash, key)
             except KeyError as exc:
                 raise KeyError(f"key not present in this version: {key}") from exc
             operations.append(ChangeOperation(key, True, old_value, False, None))
@@ -427,10 +496,10 @@ class VersionedDatabase:
             nonlocal new_nodes, reused_nodes, bytes_written
             encoded = self._canonical_bytes(node)
             node_hash = hashlib.sha256(encoded).hexdigest()
-            if node_hash in self.node_store:
+            if node_hash in self._nodes:
                 reused_nodes += 1
             else:
-                self.node_store[node_hash] = node
+                self._nodes[node_hash] = node
                 created_this_commit.add(node_hash)
                 new_nodes += 1
                 bytes_written += len(encoded)
@@ -443,7 +512,7 @@ class VersionedDatabase:
         ) -> Optional[str]:
             nonlocal reused_nodes
             if level == self.tree_depth:
-                leaf = self.node_store[node_hash] if node_hash is not None else None
+                leaf = self._nodes[node_hash] if node_hash is not None else None
                 entries = dict(leaf["entries"]) if leaf is not None else {}
                 for changes_for_leaf in routed_changes.values():
                     for key, (exists, value) in changes_for_leaf.items():
@@ -460,7 +529,7 @@ class VersionedDatabase:
                     }
                 )
 
-            node = self.node_store[node_hash] if node_hash is not None else None
+            node = self._nodes[node_hash] if node_hash is not None else None
             children = dict(node["children"]) if node is not None else {}
             grouped: dict[int, dict[tuple[int, ...], dict[str, tuple[bool, Any]]]] = {}
             for path, changes_for_leaf in routed_changes.items():
@@ -516,9 +585,9 @@ class VersionedDatabase:
         state: dict[str, Any] = {}
 
         def walk(node_hash: str) -> None:
-            node = self.node_store[node_hash]
+            node = self._nodes[node_hash]
             if node["type"] == "leaf":
-                state.update(node["entries"])
+                state.update((key, _detached(value)) for key, value in node["entries"])
                 return
             for child_hash in node["children"].values():
                 walk(child_hash)
@@ -550,7 +619,7 @@ class VersionedDatabase:
             if node_hash in reachable:
                 continue
             reachable.add(node_hash)
-            node = self.node_store[node_hash]
+            node = self._nodes[node_hash]
             if node["type"] == "internal":
                 pending.extend(node["children"].values())
         return reachable
@@ -577,7 +646,7 @@ class VersionedDatabase:
             change_type = "deleted"
         else:
             change_type = "modified"
-        return DiffEntry(key, change_type, old_value, new_value)
+        return DiffEntry(key, change_type, _detached(old_value), _detached(new_value))
 
     def diff_structured(self, left_root: str, right_root: str) -> list[DiffEntry]:
         """Merkle diff with hash pruning and structured old/new values."""
@@ -592,7 +661,7 @@ class VersionedDatabase:
             nonlocal leaf_entries_examined
             if node_hash is None:
                 return {}
-            node = self.node_store[node_hash]
+            node = self._nodes[node_hash]
             if node["type"] == "leaf":
                 leaf_entries_examined += len(node["entries"])
                 return dict(node["entries"])
@@ -605,7 +674,7 @@ class VersionedDatabase:
             for key in set(left) | set(right):
                 left_exists = key in left
                 right_exists = key in right
-                if left_exists and right_exists and left[key] == right[key]:
+                if left_exists and right_exists and self._values_equal(left[key], right[key]):
                     continue
                 changes[key] = self._entry(
                     key,
@@ -626,8 +695,8 @@ class VersionedDatabase:
                 compare_maps(all_entries(left_hash), all_entries(right_hash))
                 return
 
-            left = self.node_store[left_hash]
-            right = self.node_store[right_hash]
+            left = self._nodes[left_hash]
+            right = self._nodes[right_hash]
             if left["type"] == "internal" and right["type"] == "internal":
                 slots = set(left["children"]) | set(right["children"])
                 for slot in sorted(slots, key=int):
@@ -673,7 +742,7 @@ class VersionedDatabase:
         final: dict[str, ChangeOperation] = {}
         examined = 0
         for version in path:
-            changes = self.changeset_store[self.commits[version].changeset_hash]
+            changes = self._changesets[self.commits[version].changeset_hash]
             for change in changes:
                 examined += 1
                 first.setdefault(change.key, change)
@@ -685,7 +754,7 @@ class VersionedDatabase:
             latest = final[key]
             if (
                 initial.old_exists == latest.new_exists
-                and initial.old_value == latest.new_value
+                and self._values_equal(initial.old_value, latest.new_value)
             ):
                 continue
             entries.append(
@@ -742,7 +811,7 @@ class VersionedDatabase:
         if strategy == "hybrid":
             operation_count = (
                 sum(
-                    len(self.changeset_store[self.commits[v].changeset_hash])
+                    len(self._changesets[self.commits[v].changeset_hash])
                     for v in path
                 )
                 if path is not None
@@ -766,5 +835,5 @@ class VersionedDatabase:
         )
 
     def _require_root(self, root_hash: str) -> None:
-        if root_hash not in self.node_store:
+        if root_hash not in self._nodes:
             raise KeyError(f"unknown root hash: {root_hash}")

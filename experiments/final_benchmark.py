@@ -536,6 +536,7 @@ def run_trial(
         stop = threading.Event()
         sampled_peak = [0]
         sampled_counters: dict[int, tuple[float, int, int]] = {}
+        sampled_io_pids: set[int] = set()
 
         def sample_process_tree() -> None:
             while not stop.is_set():
@@ -543,6 +544,7 @@ def run_trial(
                     samples = _linux_process_tree_sample(process.pid)
                     rss = 0
                     for pid, resident, cpu_seconds, read_bytes, write_bytes in samples:
+                        sampled_io_pids.add(pid)
                         rss += resident
                         previous = sampled_counters.get(pid, (0.0, 0, 0))
                         sampled_counters[pid] = (
@@ -560,6 +562,7 @@ def run_trial(
                                 rss += child.memory_info().rss
                                 cpu = child.cpu_times()
                                 io = child.io_counters()
+                                sampled_io_pids.add(child.pid)
                                 previous = sampled_counters.get(child.pid, (0.0, 0, 0))
                                 sampled_counters[child.pid] = (
                                     max(previous[0], cpu.user + cpu.system),
@@ -625,12 +628,12 @@ def run_trial(
             payload["process_tree_cpu_seconds"] = sum(item[0] for item in sampled_counters.values())
             payload["process_tree_read_bytes"] = (
                 sum(item[1] for item in sampled_counters.values())
-                if any(item[1] for item in sampled_counters.values())
+                if sampled_io_pids
                 else None
             )
             payload["process_tree_write_bytes"] = (
                 sum(item[2] for item in sampled_counters.values())
-                if any(item[2] for item in sampled_counters.values())
+                if sampled_io_pids
                 else None
             )
             payload["memory_method"] = (

@@ -209,6 +209,9 @@ def run_sensitivity_trial(
         )
         if not correct:
             raise AssertionError("checkout or diff disagrees with the shared workload oracle")
+        for version, expected_state in enumerate(workload.states, 1):
+            if decode_state_bytes(adapter.checkout(version)) != expected_state:
+                raise AssertionError(f"historical checkout {version} disagrees with oracle")
 
         incremental_stats = [
             stat

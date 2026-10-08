@@ -232,9 +232,9 @@ class SQLiteRevonRepository:
             kind = row["kind"]
             value = self._decode(bytes(row["payload"]), object_hash)
             if kind == "node":
-                database.node_store[object_hash] = value
+                database._nodes[object_hash] = value
             elif kind == "changeset":
-                database.changeset_store[object_hash] = tuple(
+                database._changesets[object_hash] = tuple(
                     ChangeOperation(
                         key=record["key"],
                         old_exists=record["old_exists"],
@@ -329,7 +329,7 @@ class SQLiteRevonRepository:
             raise RuntimeError("cannot persist an empty write")
         record = self._db.commits[version]
         stats = self._db.commit_stats[version]
-        changes = self._db.changeset_store[record.changeset_hash]
+        changes = self._db._changesets[record.changeset_hash]
 
         self._connection.execute("BEGIN IMMEDIATE")
         try:
@@ -337,7 +337,7 @@ class SQLiteRevonRepository:
                 self._insert_object(
                     node_hash,
                     "node",
-                    self._db._canonical_bytes(self._db.node_store[node_hash]),
+                    self._db._canonical_bytes(self._db._nodes[node_hash]),
                 )
             self._insert_object(
                 record.changeset_hash,
