@@ -51,7 +51,11 @@ content-addressed commits, and Revon-H diff selection remain Revon logic.
 
 ## Run the tests
 
+The core needs no third-party packages; telemetry regression tests require
+`psutil`. CI runs this suite on Python 3.10 and 3.14:
+
 ```powershell
+python -m pip install -r requirements-test.txt
 python -m unittest discover -s tests -v
 ```
 
