@@ -1,12 +1,33 @@
 # Revon
 
-Revon is a content-addressed versioned data store for structured key-value
-data. Its state index is a persistent fixed-depth Merkle hash trie. Atomic
-batch commits copy and re-hash only the affected paths; unchanged subtrees are
-shared by their existing hashes. Revon-H adaptively chooses operation-log or
-hash-pruned Merkle differencing for version comparisons.
+[![CI](https://github.com/atharvasheersh/Revon-Model/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/atharvasheersh/Revon-Model/actions/workflows/ci.yml)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
+
+Revon is a Python research prototype for durable structured key/value
+versioning. It stores content-addressed versions in a fixed-depth Merkle hash
+trie backed by SQLite, and compares versions through operation-log aggregation
+or hash-pruned Merkle traversal. Revon-H selects a diff path using an
+operation-count threshold over the requested history interval.
+
+- **Version and recover data:** atomic batch commits, retained history and
+  historical checkout in memory or a durable SQLite repository.
+- **Compare the diff paths:** forced log, forced Merkle and threshold selection
+  over the same stored representation.
+- **Inspect correctness and costs:** semantic oracles, recorded environments,
+  frozen protocols, raw observations and reproducibility tools.
+- **Explore the implementation:** dependency-free Python demos and a local
+  REST API, with [architecture documentation](docs/architecture/).
+
+The scope is single-writer, linear-history versioning. Branch references,
+merging, concurrent writers and a general SQL query engine are outside the
+implemented scope. The experiments compare bounded versioning workflows;
+they do not establish a generally faster storage engine or an optimal
+adaptive switching policy.
 
 Revon is licensed under the [Apache License 2.0](LICENSE).
+
+[Run the demo](#run-the-demo) · 
+[Run the tests](#run-the-tests) · [Use the API](#run-the-backend-api)
 
 ## Run the demo
 
