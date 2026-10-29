@@ -29,6 +29,13 @@ Revon is licensed under the [Apache License 2.0](LICENSE).
 [Run the demo](#run-the-demo) · 
 [Run the tests](#run-the-tests) · [Use the API](#run-the-backend-api)
 
+## Architecture
+
+![Revon architecture showing the frontend, REST API, core, SQLite storage, fixed-depth trie, incremental commits and hybrid diff](docs/architecture/revon-architecture.png)
+
+The frontend connects through the REST API to the Revon core and its durable
+SQLite storage. The core supports incremental commits and log or Merkle diffs.
+
 ## Run the demo
 
 Requires Python 3.10 or newer and no third-party packages.
