@@ -36,4 +36,3 @@ demo remains local because the Python API deliberately binds to loopback and
 does not yet provide authentication, TLS, rate limiting, or multi-host locking.
 The correct final demonstration is two local processes: `python -m revon_api`
 and `npm run dev` from `frontend/`.
-
