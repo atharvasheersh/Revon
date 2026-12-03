@@ -17,11 +17,10 @@ venv/
 .env.*
 !.env.example
 
-# Database exports can contain private data. The reviewed paper evidence is
-# deliberately versioned for reproducibility.
+# Local database exports and research files
 *.csv
-!evidence/**/*.csv
-evidence/**/.work/
+/evidence/
+/paper/
 
 # Local durable Revon repositories
 *.db
@@ -48,11 +47,6 @@ tmp*/
 /local_artifacts/
 /data/public/
 /.codex_tmp/
-
-# Historical manuscript exports; retain archive documentation and build sources
-/paper/older versions/*
-!/paper/older versions/README.md
-!/paper/older versions/sources/
 
 # Local-only preparation and review material
 /2_Revon Research Paper_comments.docx
